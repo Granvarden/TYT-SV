@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog
 import csv
 import os
 import sys
@@ -34,15 +34,18 @@ class DashboardApp(ttk.Frame):
         self.icon_file = resource_path("logo.ico")
         self.current_date_var = tk.StringVar(value=date.today().strftime('%d/%m/%Y'))
         
-        self.tab_data = {i: {'x': [], 'y': [], 'desc': [], 'limit': None} for i in range(6)}
+        self.tab_data = {i: {'x': [], 'y': [], 'desc': [], 'limit': None, 'warning': None} for i in range(6)}
+        self.view_start_idx = {i: None for i in range(6)}
         self.load_data()
         self.current_tab_index = 0
         self.setup_ui()
 
     def load_data(self):
         limits = self.db.get_limits(self.robot_id)
-        for tab_index, limit_value in limits:
-            self.tab_data[tab_index]['limit'] = limit_value
+        for row in limits:
+            tab_index = row[0]
+            self.tab_data[tab_index]['limit'] = row[1]
+            self.tab_data[tab_index]['warning'] = row[2] if len(row) > 2 else None
             
         for i in range(6):
             measurements = self.db.get_measurements(self.robot_id, i)
@@ -80,6 +83,9 @@ class DashboardApp(ttk.Frame):
         tab_bar = tk.Frame(graph_area, bg='#f8f9fa')
         tab_bar.pack(side=tk.TOP, fill=tk.X)
         
+        filter_bar = self._create_filter_bar(graph_area, is_overview=False)
+        filter_bar.pack(side=tk.TOP, fill=tk.X)
+        
         self.tab_content_area = tk.Frame(graph_area, bg='#ffffff')
         self.tab_content_area.pack(side=tk.TOP, expand=True, fill=tk.BOTH)
 
@@ -115,14 +121,23 @@ class DashboardApp(ttk.Frame):
         
         tk.Frame(self.form_frame, height=1, bg='#e0e0e0').pack(fill=tk.X, padx=10, pady=10)
         
-        tk.Label(self.form_frame, text="-- Limit Line --", font=('Tahoma', 16, 'bold'), bg='#ffffff', fg='#333333').pack(anchor=tk.N, pady=(0, 5))
+        tk.Label(self.form_frame, text="-- Thresholds --", font=('Tahoma', 16, 'bold'), bg='#ffffff', fg='#333333').pack(anchor=tk.N, pady=(0, 5))
         
-        tk.Label(self.form_frame, text="Limit value:", font=('Tahoma', 12), bg='#ffffff', fg='#495057').pack(anchor=tk.W, padx=10)
-        self.limit_input = tk.Entry(self.form_frame, font=('Tahoma', 14), justify='center', relief=tk.SOLID, bd=1)
-        self.limit_input.pack(fill=tk.X, padx=10, pady=(0, 5), ipady=4)
-        
-        self.limit_btn = tk.Button(self.form_frame, text="Set Limit", font=('Tahoma', 11, 'bold'), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', command=self.set_limit)
-        self.limit_btn.pack(fill=tk.X, padx=10, pady=(0, 5))
+        tk.Label(self.form_frame, text="Limit value (Red):", font=('Tahoma', 12), bg='#ffffff', fg='#495057').pack(anchor=tk.W, padx=10)
+        lim_frame = tk.Frame(self.form_frame, bg='#ffffff')
+        lim_frame.pack(fill=tk.X, padx=10, pady=(0, 5))
+        self.limit_input = tk.Entry(lim_frame, font=('Tahoma', 14), justify='center', relief=tk.SOLID, bd=1)
+        self.limit_input.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4)
+        self.limit_btn = tk.Button(lim_frame, text="Set", font=('Tahoma', 11, 'bold'), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', command=self.set_limit_value)
+        self.limit_btn.pack(side=tk.RIGHT, padx=(5, 0), ipady=1)
+
+        tk.Label(self.form_frame, text="Warning value (Yellow):", font=('Tahoma', 12), bg='#ffffff', fg='#495057').pack(anchor=tk.W, padx=10)
+        warn_frame = tk.Frame(self.form_frame, bg='#ffffff')
+        warn_frame.pack(fill=tk.X, padx=10, pady=(0, 5))
+        self.warning_input = tk.Entry(warn_frame, font=('Tahoma', 14), justify='center', relief=tk.SOLID, bd=1)
+        self.warning_input.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4)
+        self.warn_btn = tk.Button(warn_frame, text="Set", font=('Tahoma', 11, 'bold'), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', command=self.set_warning_value)
+        self.warn_btn.pack(side=tk.RIGHT, padx=(5, 0), ipady=1)
 
         tk.Frame(self.form_frame, height=1, bg='#e0e0e0').pack(fill=tk.X, padx=10, pady=10)
 
@@ -158,6 +173,7 @@ class DashboardApp(ttk.Frame):
             self.tab_frames.append(tab_frame)
             
             fig = Figure(figsize=(8, 5), dpi=100)
+            fig.subplots_adjust(bottom=0.15, right=0.96, left=0.08)
             ax = fig.add_subplot(111)
             canvas = FigureCanvasTkAgg(fig, master=tab_frame)
             canvas_widget = canvas.get_tk_widget()
@@ -168,6 +184,17 @@ class DashboardApp(ttk.Frame):
             self.axes_list.append(ax)
             self.canvas_list.append(canvas)
             
+            nav_frame = tk.Frame(tab_frame, bg='#ffffff')
+            nav_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=5, padx=10)
+            
+            btn_prev = tk.Button(nav_frame, text="◀ Previous", font=('Tahoma', 11), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', 
+                                 repeatdelay=300, repeatinterval=100, command=lambda idx=i: self.scroll_graph(idx, -1))
+            btn_prev.pack(side=tk.LEFT, padx=10)
+            
+            btn_next = tk.Button(nav_frame, text="Next ▶", font=('Tahoma', 11), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', 
+                                 repeatdelay=300, repeatinterval=100, command=lambda idx=i: self.scroll_graph(idx, 1))
+            btn_next.pack(side=tk.RIGHT, padx=10)
+            
             self.update_graph(i)
             
         self.select_tab(0)
@@ -175,8 +202,26 @@ class DashboardApp(ttk.Frame):
         self.y_input.delete(0, tk.END)
         self.desc_input.delete('1.0', tk.END)
         self.limit_input.delete(0, tk.END)
+        self.warning_input.delete(0, tk.END)
         # After the window is fully laid out, force a redraw so the graph fills the correct area
         self.after(1, self._initial_redraw)
+
+    def scroll_graph(self, tab_index, direction):
+        x_data = self.tab_data[tab_index]['x']
+        total_points = len(x_data)
+        if total_points <= 12:
+            return
+            
+        current_start = self.view_start_idx[tab_index]
+        if current_start is None:
+            current_start = max(0, total_points - 12)
+            
+        if direction == -1: # Previous (Older data implies shifting left -> start_idx decreases)
+            self.view_start_idx[tab_index] = max(0, current_start - 1)
+        else: # Next (Newer data implies shifting right -> start_idx increases)
+            self.view_start_idx[tab_index] = min(max(0, total_points - 12), current_start + 1)
+            
+        self.update_graph(tab_index)
 
     def _initial_redraw(self):
         """Force layout then redraw the active tab at correct dimensions."""
@@ -197,27 +242,37 @@ class DashboardApp(ttk.Frame):
     def update_tab_styles(self):
         for i, btn in enumerate(self.tab_buttons):
             limit_val = self.tab_data[i]['limit']
+            warn_val = self.tab_data[i]['warning']
             y_data = self.tab_data[i]['y']
             
-            is_over = False
-            if limit_val is not None and y_data:
-                if any(y >= limit_val for y in y_data):
-                    is_over = True
+            status = 'normal'
+            if y_data:
+                latest_y = y_data[-1]
+                if limit_val is not None and latest_y >= limit_val:
+                    status = 'error'
+                elif warn_val is not None and latest_y >= warn_val:
+                    status = 'warning'
                     
-            if is_over:
+            if status == 'error':
                 bg_color = '#ffcdd2'
                 fg_color = '#c62828'
+            elif status == 'warning':
+                bg_color = '#fff9c4'
+                fg_color = '#f57f17'
             else:
                 bg_color = '#e9ecef'
                 fg_color = '#495057'
                 
             if i == self.current_tab_index:
-                if not is_over:
+                if status == 'normal':
                     bg_color = '#ffffff'
                     fg_color = '#1e88e5'
-                else:
+                elif status == 'error':
                     bg_color = '#d32f2f'
                     fg_color = '#ffffff'
+                elif status == 'warning':
+                    bg_color = '#fbc02d'
+                    fg_color = '#000000'
                 btn.config(relief=tk.FLAT, bg=bg_color, fg=fg_color, font=('Tahoma', 16, 'bold'))
             else:
                 btn.config(relief=tk.FLAT, bg=bg_color, fg=fg_color, font=('Tahoma', 16))
@@ -230,45 +285,127 @@ class DashboardApp(ttk.Frame):
         self.overview_frame = tk.Frame(self.main_wrapper, bg='#ffffff')
         self.overview_frame.pack(expand=True, fill=tk.BOTH, padx=10, pady=10)
         
-        fig = Figure(figsize=(6, 3.5), dpi=100)
-        fig.subplots_adjust(hspace=0.5, wspace=0.35, left=0.08, right=0.95, top=0.92, bottom=0.12)
-        fig.patch.set_facecolor('#ffffff')
+        filter_bar = self._create_filter_bar(self.overview_frame, is_overview=True)
+        filter_bar.pack(side=tk.TOP, fill=tk.X, pady=(0, 5))
         
-        axs = [fig.add_subplot(2, 3, i+1) for i in range(6)]
+        self.overview_start_idx = {i: None for i in range(6)}
         
+        self.overview_fig = Figure(figsize=(6, 3.5), dpi=100)
+        self.overview_fig.subplots_adjust(hspace=0.5, wspace=0.35, left=0.08, right=0.95, top=0.92, bottom=0.18)
+        self.overview_fig.patch.set_facecolor('#ffffff')
+        
+        self.overview_axs = [self.overview_fig.add_subplot(2, 3, i+1) for i in range(6)]
+        
+        self.overview_canvas = FigureCanvasTkAgg(self.overview_fig, master=self.overview_frame)
+        canvas_widget = self.overview_canvas.get_tk_widget()
+        canvas_widget.pack(expand=True, fill=tk.BOTH, padx=10, pady=5)
+        
+        nav_frame = tk.Frame(self.overview_frame, bg='#ffffff')
+        nav_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=5, padx=20)
+        btn_prev = tk.Button(nav_frame, text="◀ Previous", font=('Tahoma', 11), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', 
+                             repeatdelay=300, repeatinterval=100, command=lambda: self.scroll_overview(-1))
+        btn_prev.pack(side=tk.LEFT, padx=10)
+        btn_next = tk.Button(nav_frame, text="Next ▶", font=('Tahoma', 11), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', 
+                             repeatdelay=300, repeatinterval=100, command=lambda: self.scroll_overview(1))
+        btn_next.pack(side=tk.RIGHT, padx=10)
+        
+        self.update_overview_graphs()
+
+    def scroll_overview(self, direction):
         for i in range(6):
-            ax = axs[i]
-            x_data, y_data, limit_val = self.tab_data[i]['x'], self.tab_data[i]['y'], self.tab_data[i]['limit']
+            x_data = self.tab_data[i]['x']
+            total = len(x_data)
+            if total > 12:
+                curr = self.overview_start_idx[i]
+                if curr is None:
+                    curr = max(0, total - 12)
+                if direction == -1:
+                    self.overview_start_idx[i] = max(0, curr - 1)
+                else:
+                    self.overview_start_idx[i] = min(max(0, total - 12), curr + 1)
+        self.update_overview_graphs()
+
+    def update_overview_graphs(self):
+        for i in range(6):
+            ax = self.overview_axs[i]
+            ax.clear()
             
-            is_over = False
-            if limit_val is not None and y_data:
-                if any(y >= limit_val for y in y_data):
-                    is_over = True
+            x_data_all, y_data_all = self.tab_data[i]['x'], self.tab_data[i]['y']
+            limit_val = self.tab_data[i]['limit']
+            warn_val = self.tab_data[i]['warning']
+            
+            status = 'normal'
+            if y_data_all:
+                latest_y = y_data_all[-1]
+                if limit_val is not None and latest_y >= limit_val:
+                    status = 'error'
+                elif warn_val is not None and latest_y >= warn_val:
+                    status = 'warning'
                     
-            if is_over:
-                ax.set_facecolor('#ffe6e6')
+            ax.set_facecolor('white')
+            ax.set_ylim(5, 25)
+            ax.set_yticks([5, 10, 15, 20, 25])
+
+            total_points = len(x_data_all)
+            if total_points > 12:
+                start_idx = self.overview_start_idx[i]
+                if start_idx is None:
+                    start_idx = max(0, total_points - 12)
+                else:
+                    start_idx = max(0, min(start_idx, total_points - 12))
+                    self.overview_start_idx[i] = start_idx
+                end_idx = start_idx + 12
+                x_data = x_data_all[start_idx:end_idx]
+                y_data = y_data_all[start_idx:end_idx]
             else:
-                ax.set_facecolor('white')
+                x_data = x_data_all
+                y_data = y_data_all
+                
+            latest_x = x_data_all[-1] if x_data_all else None
 
             if not x_data:
+                from datetime import date, timedelta
                 ax.set_xlim(date.today() - timedelta(days=1), date.today() + timedelta(days=1))
             else:
-                ax.plot(x_data, y_data, marker='o', color='blue', linewidth=1, markersize=3)
+                ax.plot(x_data, y_data, color='blue', linewidth=1, zorder=1)
+                
+                colors = []
+                for y_val in y_data:
+                    is_limit = limit_val is not None and y_val >= limit_val
+                    is_warn = warn_val is not None and y_val >= warn_val and not is_limit
+                    if is_limit:
+                        colors.append('red')
+                    elif is_warn:
+                        colors.append('yellow')
+                    else:
+                        colors.append('blue')
+                
+                ax.scatter(x_data, y_data, c=colors, s=20, edgecolors='black', linewidths=0.5, zorder=2)
+                
+                for idx, x_val in enumerate(x_data):
+                    if x_val == latest_x:
+                        y_val = y_data[idx]
+                        ax.annotate("[Latest]", (mdates.date2num(x_val), y_val), xytext=(0, 6), textcoords="offset points", ha='center', fontsize=8, fontweight='bold', color='purple')
+                
                 ax.set_xticks(x_data)
                 ax.tick_params(axis='x', rotation=45, labelsize=8)
                 ax.tick_params(axis='y', labelsize=8)
             
             if limit_val is not None:
-                ax.axhline(y=limit_val, color='red', linestyle='--', linewidth=1)
+                ax.axhline(y=limit_val, color='red', linestyle='-', linewidth=1)
+            if warn_val is not None:
+                ax.axhline(y=warn_val, color='orange', linestyle='--', linewidth=1, alpha=0.9)
                 
-            ax.set_title(f"JT.{i+1}", fontsize=14, color='red' if is_over else 'black', fontfamily='Tahoma')
+            title_color = 'black'
+            if status == 'error':
+                title_color = 'red'
+            elif status == 'warning':
+                title_color = 'orange'
+            ax.set_title(f"JT.{i+1}", fontsize=14, color=title_color, fontfamily='Tahoma')
             ax.grid(True, linestyle=':', alpha=0.6)
             ax.xaxis.set_major_formatter(mdates.DateFormatter('%d/%m'))
             
-        canvas = FigureCanvasTkAgg(fig, master=self.overview_frame)
-        canvas_widget = canvas.get_tk_widget()
-        canvas_widget.pack(expand=True, fill=tk.BOTH, padx=10, pady=10)
-        canvas.draw()
+        self.overview_canvas.draw()
         
     def close_overview(self):
         self.overview_frame.destroy()
@@ -287,6 +424,64 @@ class DashboardApp(ttk.Frame):
         except:
             pass
         win.deiconify()
+
+    def show_info_dialog(self, title, message, parent=None):
+        owner = parent if parent else self.winfo_toplevel()
+        dlg = tk.Toplevel(owner)
+        dlg.withdraw()
+        dlg.title(title)
+        bg = '#ffffff'
+        dlg.config(bg=bg)
+
+        mf = tk.Frame(dlg, bg=bg)
+        mf.pack(expand=True, fill=tk.BOTH, padx=30, pady=30)
+
+        tf = tk.Frame(mf, bg=bg)
+        tf.pack(pady=(0, 12))
+        tk.Label(tf, text="ℹ️", font=('Tahoma', 28), fg='#1e88e5', bg=bg).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Label(tf, text=title, font=('Tahoma', 18, 'bold'), fg='#333333', bg=bg).pack(side=tk.LEFT)
+
+        ttk.Separator(mf, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 14))
+        tk.Label(mf, text=message, font=('Tahoma', 15), bg=bg, justify=tk.CENTER).pack(pady=(0, 20))
+
+        btn = tk.Button(mf, text="OK", font=('Tahoma', 14, 'bold'), bg='#1e88e5', fg='white', width=10, relief=tk.FLAT, cursor='hand2', command=dlg.destroy)
+        btn.pack()
+        btn.bind('<Return>', lambda e: dlg.destroy())
+        
+        self.center_window(dlg)
+        dlg.transient(owner)
+        dlg.grab_set()
+        btn.focus_set()
+        dlg.wait_window()
+
+    def show_error_dialog(self, title, message, parent=None):
+        owner = parent if parent else self.winfo_toplevel()
+        dlg = tk.Toplevel(owner)
+        dlg.withdraw()
+        dlg.title(title)
+        bg = '#ffffff'
+        dlg.config(bg=bg)
+
+        mf = tk.Frame(dlg, bg=bg)
+        mf.pack(expand=True, fill=tk.BOTH, padx=30, pady=30)
+
+        tf = tk.Frame(mf, bg=bg)
+        tf.pack(pady=(0, 12))
+        tk.Label(tf, text="⚠", font=('Tahoma', 28), fg='#cc3300', bg=bg).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Label(tf, text=title, font=('Tahoma', 18, 'bold'), fg='#cc3300', bg=bg).pack(side=tk.LEFT)
+
+        ttk.Separator(mf, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 14))
+        tk.Label(mf, text=message, font=('Tahoma', 15), bg=bg, justify=tk.CENTER).pack(pady=(0, 20))
+
+        btn = tk.Button(mf, text="OK", font=('Tahoma', 14, 'bold'), bg='#cc3300', fg='white', width=10, relief=tk.FLAT, cursor='hand2', command=dlg.destroy)
+        btn.pack()
+        btn.bind('<Return>', lambda e: dlg.destroy())
+        
+        self.center_window(dlg)
+        dlg.transient(owner)
+        dlg.grab_set()
+        btn.focus_set()
+        dlg.wait_window()
 
     def open_calendar(self):
         top = tk.Toplevel(self)
@@ -334,8 +529,11 @@ class DashboardApp(ttk.Frame):
                 self.desc_input.insert('1.0', str(tab_desc[idx]))
                 
             self.limit_input.delete(0, tk.END)
+            self.warning_input.delete(0, tk.END)
             if self.tab_data[self.current_tab_index]['limit'] is not None: 
                 self.limit_input.insert(0, str(self.tab_data[self.current_tab_index]['limit']))
+            if self.tab_data[self.current_tab_index]['warning'] is not None: 
+                self.warning_input.insert(0, str(self.tab_data[self.current_tab_index]['warning']))
         except: pass
 
     def add_point(self):
@@ -363,6 +561,7 @@ class DashboardApp(ttk.Frame):
             self.tab_data[current_tab]['y'] = [i[1] for i in sorted_data]
             self.tab_data[current_tab]['desc'] = [i[2] for i in sorted_data]
             
+        self.view_start_idx[current_tab] = None
         self.update_graph(current_tab)
         self.y_input.delete(0, tk.END)
         self.desc_input.delete('1.0', tk.END)
@@ -379,19 +578,34 @@ class DashboardApp(ttk.Frame):
             self.tab_data[current_tab]['x'].pop(idx)
             self.tab_data[current_tab]['y'].pop(idx)
             self.tab_data[current_tab]['desc'].pop(idx)
+            self.view_start_idx[current_tab] = None
             self.update_graph(current_tab)
             self.y_input.delete(0, tk.END)
             self.desc_input.delete('1.0', tk.END)
             self.update_tab_styles()
 
-    def set_limit(self):
+    def set_limit_value(self):
         try:
-            val = float(self.limit_input.get().strip())
+            val = self.limit_input.get().strip()
+            val = float(val) if val else None
+            warn_val = self.tab_data[self.current_tab_index]['warning']
             current_tab = self.current_tab_index
             
-            self.db.set_limit(self.robot_id, current_tab, val)
-            
+            self.db.set_limit(self.robot_id, current_tab, val, warn_val)
             self.tab_data[current_tab]['limit'] = val
+            self.update_graph(current_tab)
+            self.update_tab_styles()
+        except: pass
+
+    def set_warning_value(self):
+        try:
+            warn_val = self.warning_input.get().strip()
+            warn_val = float(warn_val) if warn_val else None
+            val = self.tab_data[self.current_tab_index]['limit']
+            current_tab = self.current_tab_index
+            
+            self.db.set_limit(self.robot_id, current_tab, val, warn_val)
+            self.tab_data[current_tab]['warning'] = warn_val
             self.update_graph(current_tab)
             self.update_tab_styles()
         except: pass
@@ -417,7 +631,7 @@ class DashboardApp(ttk.Frame):
         def on_yes():
             self.db.clear_graph(self.robot_id, current_tab)
             
-            self.tab_data[current_tab] = {'x': [], 'y': [], 'desc': [], 'limit': None}
+            self.tab_data[current_tab] = {'x': [], 'y': [], 'desc': [], 'limit': None, 'warning': None}
             self.update_graph(current_tab)
             self.update_tab_styles()
             dlg.destroy()
@@ -440,6 +654,7 @@ class DashboardApp(ttk.Frame):
         y_data = self.tab_data[current_tab]['y']
         desc_data = self.tab_data[current_tab]['desc']
         limit_val = self.tab_data[current_tab]['limit']
+        warn_val = self.tab_data[current_tab]['warning']
         
         if not x_data: return
         
@@ -456,9 +671,9 @@ class DashboardApp(ttk.Frame):
         if file_path:
             with open(file_path, 'w', newline='', encoding='utf-8-sig') as f:
                 writer = csv.writer(f)
-                writer.writerow(["Date", "Value", "Description", "Limit"])
+                writer.writerow(["Date", "Value", "Description", "Limit", "Warning"])
                 for i in range(len(x_data)):
-                    writer.writerow([x_data[i].strftime('%d/%m/%Y'), y_data[i], desc_data[i], limit_val if i == 0 else ""])
+                    writer.writerow([x_data[i].strftime('%d/%m/%Y'), y_data[i], desc_data[i], limit_val if i == 0 else "", warn_val if i == 0 else ""])
 
     def on_pick(self, event):
         import time
@@ -475,18 +690,28 @@ class DashboardApp(ttk.Frame):
         if event.artist not in ax.get_children():
             return
             
+        total_points = len(self.tab_data[current_tab]['x'])
+        render_offset = 0
+        if total_points > 12:
+            render_offset = self.view_start_idx[current_tab]
+            if render_offset is None:
+                render_offset = max(0, total_points - 12)
+            else:
+                render_offset = max(0, min(render_offset, total_points - 12))
+                
         # Find the absolute closest point in case multiple indices are returned or overlapping
         min_dist = float('inf')
-        best_ind = event.ind[0]
+        best_ind = render_offset + event.ind[0]
         
         for i in event.ind:
-            x_data_val = mdates.date2num(self.tab_data[current_tab]['x'][i])
-            y_data_val = self.tab_data[current_tab]['y'][i]
+            global_i = render_offset + i
+            x_data_val = mdates.date2num(self.tab_data[current_tab]['x'][global_i])
+            y_data_val = self.tab_data[current_tab]['y'][global_i]
             x_disp, y_disp = ax.transData.transform((x_data_val, y_data_val))
             dist = (x_disp - event.mouseevent.x)**2 + (y_disp - event.mouseevent.y)**2
             if dist < min_dist:
                 min_dist = dist
-                best_ind = i
+                best_ind = global_i
                 
         ind = best_ind
         
@@ -542,7 +767,7 @@ class DashboardApp(ttk.Frame):
                 self.update_tab_styles()
                 top.destroy()
             except ValueError:
-                messagebox.showerror("Error", "Invalid input. Please enter a number for value.", parent=top)
+                self.show_error_dialog("Error", "Invalid input. Please enter a number for value.", parent=top)
 
         def close_dialog():
             # clear the debounce timer nicely so user can click immediately again if they want
@@ -563,44 +788,77 @@ class DashboardApp(ttk.Frame):
     def update_graph(self, tab_index):
         ax = self.axes_list[tab_index]
         ax.clear()
-        x_data, y_data = self.tab_data[tab_index]['x'], self.tab_data[tab_index]['y']
-        desc_data = self.tab_data[tab_index]['desc']
+
+        x_data_all, y_data_all = self.tab_data[tab_index]['x'], self.tab_data[tab_index]['y']
+        desc_data_all = self.tab_data[tab_index]['desc']
         limit_val = self.tab_data[tab_index]['limit']
+        warn_val = self.tab_data[tab_index]['warning']
         
-        ax.set_ylabel("Voltage (V)" if tab_index < 4 else "Temperature (°C)", fontsize=14)
+        ax.set_ylim(5, 25)
+        ax.set_yticks([5, 10, 15, 20, 25])
+        ax.set_ylabel("Voltage (V)", fontsize=14)
+        ax.set_facecolor('white')
         
-        is_over = False
-        if limit_val is not None and y_data:
-            if any(y >= limit_val for y in y_data):
-                is_over = True
+        total_points = len(x_data_all)
+        if total_points > 12:
+            start_idx = self.view_start_idx[tab_index]
+            if start_idx is None:
+                start_idx = max(0, total_points - 12)
+            else:
+                start_idx = max(0, min(start_idx, total_points - 12))
+                self.view_start_idx[tab_index] = start_idx
                 
-        if is_over:
-            ax.set_facecolor('#ffe6e6')
+            end_idx = start_idx + 12
+            x_data = x_data_all[start_idx:end_idx]
+            y_data = y_data_all[start_idx:end_idx]
+            desc_data = desc_data_all[start_idx:end_idx]
         else:
-            ax.set_facecolor('white')
+            x_data = x_data_all
+            y_data = y_data_all
+            desc_data = desc_data_all
 
         if not x_data:
+            from datetime import date, timedelta
             ax.set_xlim(date.today() - timedelta(days=1), date.today() + timedelta(days=1))
         else:
             ax.plot(x_data, y_data, marker='o', color='blue', linewidth=2, picker=5)
-            # Remove line pickers on old artists BEFORE clear isn't enough, we rely on the debounce above
             ax.set_xticks(x_data)
+            
+            latest_x = x_data_all[-1] if x_data_all else None
             
             for i, txt in enumerate(y_data):
                 label = f"{txt:g}"
                 if desc_data[i]:
                     label += " *"
-                ax.annotate(label, (mdates.date2num(x_data[i]), y_data[i]), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=10, fontweight='bold')
+                
+                if x_data[i] == latest_x:
+                    label += " [Latest]"
+                
+                y_val = y_data[i]
+                is_limit = limit_val is not None and y_val >= limit_val
+                is_warn = warn_val is not None and y_val >= warn_val and not is_limit
+                
+                if is_limit:
+                    ax.annotate(label, (mdates.date2num(x_data[i]), y_val), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=11, fontweight='bold', color='white', backgroundcolor='red')
+                elif is_warn:
+                    ax.annotate(label, (mdates.date2num(x_data[i]), y_val), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=11, fontweight='bold', color='black', backgroundcolor='yellow')
+                else:
+                    ax.annotate(label, (mdates.date2num(x_data[i]), y_val), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=11, fontweight='bold', color='black', backgroundcolor='#e8f5e9')
+        
+        if warn_val is not None:
+             ax.axhline(y=warn_val, color='orange', linestyle='--', linewidth=2, alpha=0.9)
+
+        if limit_val is not None: 
+            ax.axhline(y=limit_val, color='red', linestyle='-', linewidth=2)
             
-            # Prevent points from touching the very top or bottom of the graph boundaries
-            ax.margins(y=0.15)
-        
-        limit_label = f"Limit = {limit_val}" if limit_val else "Limit"
-        if limit_val is not None: ax.axhline(y=limit_val, color='red', linestyle='--', linewidth=2)
-        
         ax.set_title(f"{self.robot_name} - JT.{tab_index+1}", fontsize=14, loc='left', pad=8)
-        custom_lines = [Line2D([0], [0], color='blue', marker='o', label="Measurement data"), 
-                        Line2D([0], [0], color='red', linestyle='--', label=limit_label)]
+        
+        custom_lines = [Line2D([0], [0], color='blue', marker='o', label="Measurement data")]
+        if limit_val is not None:
+             custom_lines.append(Line2D([0], [0], color='red', linestyle='-', label=f"Limit = {limit_val}" if limit_val else "Limit"))
+        if warn_val is not None:
+             custom_lines.append(Line2D([0], [0], color='orange', linestyle='--', label=f"Warning = {warn_val}" if warn_val else "Warning"))
+             
         ax.legend(handles=custom_lines, fontsize=10, loc='best')
         
         ax.grid(True, linestyle='--', alpha=0.7)
@@ -608,3 +866,187 @@ class DashboardApp(ttk.Frame):
         for label in ax.get_xticklabels(): label.set_rotation(45)
         
         self.canvas_list[tab_index].draw()
+
+    def _create_filter_bar(self, parent_frame, is_overview):
+        bar = tk.Frame(parent_frame, bg='#ffffff')
+        
+        tk.Label(bar, text="Filter View:", font=('Tahoma', 11, 'bold'), bg='#ffffff', fg='#495057').pack(side=tk.LEFT, padx=(10, 5), pady=8)
+
+        mode_var = tk.StringVar(value="Latest 12")
+        mode_cb = ttk.Combobox(bar, textvariable=mode_var, values=["Latest 12", "By Date", "By Month", "By Year"], state="readonly", width=10, font=('Tahoma', 11))
+        mode_cb.pack(side=tk.LEFT, padx=(0, 10))
+
+        inputs_frame = tk.Frame(bar, bg='#ffffff')
+        inputs_frame.pack(side=tk.LEFT)
+
+        date_frame = tk.Frame(inputs_frame, bg='#ffffff')
+        date_var = tk.StringVar(value=date.today().strftime('%d/%m/%Y'))
+        date_entry = tk.Entry(date_frame, textvariable=date_var, width=12, font=('Tahoma', 11), state='readonly')
+        date_entry.pack(side=tk.LEFT)
+        def open_date_picker():
+             self._open_mini_calendar(date_var)
+        tk.Button(date_frame, text="📅", font=('Tahoma', 10), command=open_date_picker, relief=tk.FLAT, bg='#f8f9fa', cursor='hand2').pack(side=tk.LEFT, padx=2)
+
+        month_frame = tk.Frame(inputs_frame, bg='#ffffff')
+        month_var = tk.StringVar(value=str(date.today().month))
+        year_var = tk.StringVar(value=str(date.today().year))
+        ttk.Combobox(month_frame, textvariable=month_var, values=[str(m) for m in range(1, 13)], state="readonly", width=3, font=('Tahoma', 11)).pack(side=tk.LEFT)
+        tk.Label(month_frame, text="/", bg='#ffffff', font=('Tahoma', 11)).pack(side=tk.LEFT)
+        ttk.Combobox(month_frame, textvariable=year_var, values=[str(y) for y in range(2000, 2100)], state="readonly", width=5, font=('Tahoma', 11)).pack(side=tk.LEFT)
+
+        year_frame = tk.Frame(inputs_frame, bg='#ffffff')
+        year_only_var = tk.StringVar(value=str(date.today().year))
+        ttk.Combobox(year_frame, textvariable=year_only_var, values=[str(y) for y in range(2000, 2100)], state="readonly", width=5, font=('Tahoma', 11)).pack(side=tk.LEFT)
+
+        action_frame = tk.Frame(bar, bg='#ffffff')
+        action_frame.pack(side=tk.LEFT, padx=10)
+        jump_btn = tk.Button(action_frame, text="Apply", font=('Tahoma', 10, 'bold'), bg='#1e88e5', fg='white', relief=tk.FLAT, cursor='hand2', padx=5)
+        jump_btn.pack(side=tk.LEFT)
+
+        def on_mode_change(*args):
+            date_frame.pack_forget()
+            month_frame.pack_forget()
+            year_frame.pack_forget()
+            jump_btn.pack_forget()
+            
+            m = mode_var.get()
+            if m == "By Date":
+                date_frame.pack(side=tk.LEFT, padx=5)
+                jump_btn.pack(side=tk.LEFT)
+            elif m == "By Month":
+                month_frame.pack(side=tk.LEFT, padx=5)
+                jump_btn.pack(side=tk.LEFT)
+            elif m == "By Year":
+                year_frame.pack(side=tk.LEFT, padx=5)
+                jump_btn.pack(side=tk.LEFT)
+            else:
+                self._execute_jump("Latest 12", None, is_overview)
+                
+        mode_var.trace('w', on_mode_change)
+        
+        tk.Button(bar, text="Reset to Latest", font=('Tahoma', 10), bg='#e0e0e0', relief=tk.FLAT, cursor='hand2', 
+                  command=lambda: self._execute_jump("Latest 12", None, is_overview)).pack(side=tk.RIGHT, padx=10, pady=8)
+
+        tk.Frame(bar, bg='#e9ecef', height=1).pack(side=tk.BOTTOM, fill=tk.X)
+
+        def do_jump():
+            m = mode_var.get()
+            data = None
+            if m == "By Date":
+                data = date_var.get()
+            elif m == "By Month":
+                data = (int(month_var.get()), int(year_var.get()))
+            elif m == "By Year":
+                data = int(year_only_var.get())
+            self._execute_jump(m, data, is_overview)
+
+        jump_btn.config(command=do_jump)
+        on_mode_change()
+        
+        return bar
+
+    def _open_mini_calendar(self, var):
+        top = tk.Toplevel(self)
+        top.withdraw() 
+        top.title("Select Date")
+        top.config(bg='#ffffff')
+        
+        mf = tk.Frame(top, bg='#ffffff')
+        mf.pack(expand=True, fill=tk.BOTH, padx=20, pady=(20, 10))
+        
+        cal = Calendar(mf, font="Tahoma 16", selectmode='day', 
+                       date_pattern='dd/mm/yyyy', firstweekday='sunday', 
+                       showweeknumbers=False,
+                       background='#ffffff', foreground='#333333',
+                       headersbackground='#e0e0e0', headersforeground='#333333',
+                       selectbackground='#1e88e5', selectforeground='#ffffff')
+        cal.pack()
+        
+        def confirm():
+            var.set(cal.get_date())
+            top.destroy()
+            
+        btn_frame = tk.Frame(top, bg='#ffffff')
+        btn_frame.pack(fill=tk.X, padx=20, pady=(0, 20))
+        
+        tk.Button(btn_frame, text="Confirm", font=('Tahoma', 13, 'bold'), bg='#1e88e5', fg='white', relief=tk.FLAT, cursor='hand2', command=confirm).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 5))
+        tk.Button(btn_frame, text="Cancel", font=('Tahoma', 13, 'bold'), bg='#e0e0e0', fg='#333333', relief=tk.FLAT, cursor='hand2', command=top.destroy).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(5, 0))
+        
+        self.center_window(top)
+        top.transient(self.winfo_toplevel())
+        top.grab_set() 
+        top.focus_set()
+
+    def _execute_jump(self, mode, data, is_overview):
+        if is_overview:
+            if not hasattr(self, 'overview_axs'): return
+            tabs_to_update = range(6)
+            overview_dict = self.overview_start_idx
+        else:
+            if not hasattr(self, 'axes_list'): return
+            tabs_to_update = [self.current_tab_index]
+            overview_dict = self.view_start_idx
+            
+        success_any = False
+        
+        for i in tabs_to_update:
+            x_data = self.tab_data[i]['x']
+            if not x_data:
+                overview_dict[i] = None
+                continue
+                
+            if mode == "Latest 12":
+                overview_dict[i] = None
+                success_any = True
+                
+            elif mode == "By Date":
+                target_date = datetime.strptime(data, '%d/%m/%Y').date()
+                if target_date in x_data:
+                    overview_dict[i] = x_data.index(target_date)
+                    success_any = True
+                else:
+                    if is_overview:
+                        closest_idx = min(range(len(x_data)), key=lambda idx: abs((x_data[idx] - target_date).days))
+                        overview_dict[i] = closest_idx
+                        success_any = True
+                    
+            elif mode == "By Month":
+                m, y = data
+                valid_indices = [idx for idx, d in enumerate(x_data) if d.month == m and d.year == y]
+                if valid_indices:
+                    overview_dict[i] = valid_indices[0]
+                    success_any = True
+                else:
+                    if is_overview:
+                        target_date = date(y, m, 1)
+                        closest_idx = min(range(len(x_data)), key=lambda idx: abs((x_data[idx] - target_date).days))
+                        overview_dict[i] = closest_idx
+                        success_any = True
+                
+            elif mode == "By Year":
+                y = data
+                valid_indices = [idx for idx, d in enumerate(x_data) if d.year == y]
+                if valid_indices:
+                    overview_dict[i] = valid_indices[0]
+                    success_any = True
+                else:
+                    if is_overview:
+                        target_date = date(y, 1, 1)
+                        closest_idx = min(range(len(x_data)), key=lambda idx: abs((x_data[idx] - target_date).days))
+                        overview_dict[i] = closest_idx
+                        success_any = True
+                
+        if not is_overview and not success_any:
+            if mode == "By Date":
+                self.show_info_dialog("No Data", f"No data is available for {data}. Please choose another date.", parent=self)
+            elif mode == "By Month":
+                m, y = data
+                self.show_info_dialog("No Data", f"No data is available for {m}/{y}. Please select another month.", parent=self)
+            elif mode == "By Year":
+                self.show_info_dialog("No Data", f"No data is available for {data}. Please select another year.", parent=self)
+            return
+            
+        if is_overview:
+            self.update_overview_graphs()
+        else:
+            self.update_graph(self.current_tab_index)

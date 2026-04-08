@@ -16,11 +16,23 @@ def resource_path(relative_path):
     return os.path.join(base_path, relative_path)
 
 
-COLUMN_NAMES     = ["Primer", "Top coat #1", "Top coat #2 Base", "Top coat #2 Clear"]
-COLUMN_BG        = ['#f8f9fa', '#f8f9fa', '#f8f9fa', '#f8f9fa']
-COLUMN_HDR_BG    = ['#e9ecef', '#e9ecef', '#e9ecef', '#e9ecef']
-COLUMN_HDR_HIGH  = ['#dee2e6', '#dee2e6', '#dee2e6', '#dee2e6']
+# Row 1: cols 0-3, Row 2: cols 4-7
+COLUMN_NAMES     = [
+    "Primer coat robot",   # row1 col0
+    "Top coat #1 Base",    # row1 col1
+    "Top coat #1 Clear",   # row1 col2
+    "Top coat #2 Base",    # row1 col3
+    "Top coat #2 Clear",   # row2 col0
+    "Top coat #2 GPL-IX",  # row2 col1
+    "Robot air blow",      # row2 col2
+    "Message Alarm log",   # row2 col3  (placeholder)
+]
+COLUMN_BG        = ['#f8f9fa'] * 8
+COLUMN_HDR_BG    = ['#e9ecef'] * 8
+COLUMN_HDR_HIGH  = ['#dee2e6'] * 8
 HDR_FG           = '#495057'
+NUM_COLS         = 4   # columns per row
+NUM_ROWS         = 2   # number of rows
 
 
 class MainApp:
@@ -77,7 +89,7 @@ class MainApp:
         self._col_frames    = []
         self._col_inner_frames = []
         self._col_headers   = []
-        self._cards         = [[], [], [], []]  # Stores dicts: {'id': id, 'name': n, 'widget': frame}
+        self._cards         = [[] for _ in range(8)]  # 8 columns (4 cols × 2 rows)
 
         self.current_screen = None
         self.show_main_menu()
@@ -134,6 +146,122 @@ class MainApp:
         dlg.grab_set()
         btn.focus_set()
 
+    def show_info_dialog(self, title, message, parent=None):
+        owner = parent if parent else self.root
+        dlg = tk.Toplevel(owner)
+        dlg.withdraw()
+        dlg.title(title)
+        bg = dlg.cget('bg')
+
+        mf = tk.Frame(dlg, bg=bg)
+        mf.pack(expand=True, fill=tk.BOTH, padx=30, pady=30)
+
+        tf = tk.Frame(mf, bg=bg)
+        tf.pack(pady=(0, 12))
+        tk.Label(tf, text="ℹ️", font=('Tahoma', 28), fg='#1e88e5', bg=bg).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Label(tf, text=title, font=('Tahoma', 18, 'bold'), fg='#333333', bg=bg).pack(side=tk.LEFT)
+
+        ttk.Separator(mf, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 14))
+        tk.Label(mf, text=message, font=('Tahoma', 15), bg=bg, justify=tk.CENTER).pack(pady=(0, 20))
+
+        btn = tk.Button(mf, text="OK", font=('Tahoma', 14, 'bold'), bg='#1e88e5', fg='white', width=10, relief=tk.FLAT, cursor='hand2', command=dlg.destroy)
+        btn.pack()
+        btn.bind('<Return>', lambda e: dlg.destroy())
+        
+        self.center_window(dlg)
+        dlg.transient(owner)
+        dlg.grab_set()
+        btn.focus_set()
+        dlg.wait_window()
+
+    def show_confirm_dialog(self, title, message, parent=None):
+        owner = parent if parent else self.root
+        dlg = tk.Toplevel(owner)
+        dlg.withdraw()
+        dlg.title(title)
+        bg = dlg.cget('bg')
+        
+        self._confirm_result = False
+
+        mf = tk.Frame(dlg, bg=bg)
+        mf.pack(expand=True, fill=tk.BOTH, padx=30, pady=30)
+
+        tf = tk.Frame(mf, bg=bg)
+        tf.pack(pady=(0, 12))
+        tk.Label(tf, text="⚠", font=('Tahoma', 28), fg='#f57c00', bg=bg).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Label(tf, text=title, font=('Tahoma', 18, 'bold'), fg='#cc3300', bg=bg).pack(side=tk.LEFT)
+
+        ttk.Separator(mf, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 14))
+        tk.Label(mf, text=message, font=('Tahoma', 15), bg=bg, justify=tk.CENTER).pack(pady=(0, 20))
+
+        bf = tk.Frame(mf, bg=bg)
+        bf.pack()
+        
+        def on_yes():
+            self._confirm_result = True
+            dlg.destroy()
+        def on_no():
+            self._confirm_result = False
+            dlg.destroy()
+            
+        btn_yes = tk.Button(bf, text="Yes", font=('Tahoma', 14, 'bold'), bg='#cc3300', fg='white', width=8, relief=tk.FLAT, cursor='hand2', command=on_yes)
+        btn_yes.pack(side=tk.LEFT, padx=5)
+        
+        btn_no = tk.Button(bf, text="No", font=('Tahoma', 14, 'bold'), bg='#e0e0e0', fg='#333333', width=8, relief=tk.FLAT, cursor='hand2', command=on_no)
+        btn_no.pack(side=tk.LEFT, padx=5)
+        
+        btn_no.bind('<Return>', lambda e: on_no())
+        
+        self.center_window(dlg)
+        dlg.transient(owner)
+        dlg.grab_set()
+        btn_no.focus_set()
+        dlg.wait_window()
+        return self._confirm_result
+
+    def backup_db(self):
+        import shutil
+        from datetime import date
+        from tkinter import filedialog, messagebox
+        
+        default_name = f"robot_data_backup_{date.today().strftime('%Y-%m-%d')}.db"
+        file_path = filedialog.asksaveasfilename(
+            parent=self.root,
+            defaultextension=".db",
+            initialfile=default_name,
+            title="Backup Database",
+            filetypes=(("Database files", "*.db"), ("All files", "*.*"))
+        )
+        if file_path:
+            try:
+                shutil.copy2(self.db.db_path, file_path)
+                self.show_info_dialog("Backup Success", f"Database backed up successfully to:\n{file_path}", parent=self.root)
+            except Exception as e:
+                self.show_error_dialog("Backup Error", f"Cannot backup database:\n{e}", parent=self.root)
+
+    def recovery_db(self):
+        import shutil
+        from tkinter import filedialog, messagebox
+        
+        file_path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Recovery Database",
+            filetypes=(("Database files", "*.db"), ("All files", "*.*"))
+        )
+        if file_path:
+            confirm = self.show_confirm_dialog(
+                "Confirm Recovery", 
+                "WARNING: This will overwrite ALL existing robot data with the imported file.\nAre you sure?", 
+                parent=self.root
+            )
+            if confirm:
+                try:
+                    shutil.copy2(file_path, self.db.db_path)
+                    self.show_main_menu()
+                    self.show_info_dialog("Recovery Success", "Database restored successfully!", parent=self.root)
+                except Exception as e:
+                    self.show_error_dialog("Recovery Error", f"Cannot restore database:\n{e}", parent=self.root)
+
     # ── Main Menu (4-Column Kanban) ───────────────────────────────────────────
 
     def show_main_menu(self):
@@ -143,7 +271,7 @@ class MainApp:
         self._col_frames     = []
         self._col_inner_frames = []
         self._col_headers    = []
-        self._cards          = [[], [], [], []]
+        self._cards          = [[] for _ in range(8)]
 
         self.current_screen = tk.Frame(self.container, bg='#ffffff')
         self.current_screen.pack(expand=True, fill=tk.BOTH)
@@ -159,6 +287,18 @@ class MainApp:
                   relief=tk.FLAT, cursor='hand2', padx=12, pady=4,
                   command=self.add_robot
                   ).pack(side=tk.RIGHT, padx=20)
+                  
+        tk.Button(header, text="💾 Backup DB",
+                  font=('Tahoma', 12, 'bold'), bg='#43a047', fg='white',
+                  relief=tk.FLAT, cursor='hand2', padx=10, pady=4,
+                  command=self.backup_db
+                  ).pack(side=tk.RIGHT, padx=(0, 10))
+                  
+        tk.Button(header, text="📂 Recovery",
+                  font=('Tahoma', 12, 'bold'), bg='#e53935', fg='white',
+                  relief=tk.FLAT, cursor='hand2', padx=10, pady=4,
+                  command=self.recovery_db
+                  ).pack(side=tk.RIGHT, padx=(0, 10))
 
         # ── Drag hint label ──
         hint = tk.Frame(self.current_screen, bg='#ffffff')
@@ -167,19 +307,22 @@ class MainApp:
                  font=('Tahoma', 11), fg='#757575', bg='#ffffff'
                  ).pack(side=tk.LEFT, padx=20, pady=2)
 
-        # ── 4 Columns ──
+        # ── 4 Columns × 2 Rows grid ──
         cols_area = tk.Frame(self.current_screen, bg='#ffffff')
         cols_area.pack(expand=True, fill=tk.BOTH, padx=10, pady=(0, 10))
-        for i in range(4):
-            cols_area.columnconfigure(i, weight=1, uniform='col')
-        cols_area.rowconfigure(0, weight=1)
+        for c in range(NUM_COLS):
+            cols_area.columnconfigure(c, weight=1, uniform='col')
+        for r in range(NUM_ROWS):
+            cols_area.rowconfigure(r, weight=1)
 
-        for i in range(4):
-            hdr_bg = COLUMN_HDR_BG[i]
-            col_bg = COLUMN_BG[i]
+        for i in range(len(COLUMN_NAMES)):
+            grid_row = i // NUM_COLS
+            grid_col = i % NUM_COLS
+            hdr_bg   = COLUMN_HDR_BG[i]
+            col_bg   = COLUMN_BG[i]
 
             outer = tk.Frame(cols_area, bg='#e0e0e0', bd=1, relief=tk.SOLID)
-            outer.grid(row=0, column=i, sticky='nsew', padx=5, pady=0)
+            outer.grid(row=grid_row, column=grid_col, sticky='nsew', padx=5, pady=3)
             outer.rowconfigure(1, weight=1)
             outer.columnconfigure(0, weight=1)
 
@@ -188,6 +331,13 @@ class MainApp:
                                bg=hdr_bg, fg=HDR_FG, pady=10)
             hdr_lbl.grid(row=0, column=0, columnspan=2, sticky='ew')
             self._col_headers.append(hdr_lbl)
+
+            # Last column (Message Alarm log) – scrollable alarm list
+            if i == len(COLUMN_NAMES) - 1:
+                self._col_frames.append(outer)
+                self._col_inner_frames.append(None)
+                self._build_alarm_log_panel(outer)
+                continue
 
             inner_wrap = tk.Frame(outer, bg=col_bg)
             inner_wrap.grid(row=1, column=0, sticky='nsew')
@@ -230,18 +380,91 @@ class MainApp:
 
         # Populate robots (ordered by col_index, row_index)
         for r_id, r_name, col_idx, row_idx in self.db.get_robots():
-            safe_col = min(max(int(col_idx), 0), 3)
+            safe_col = min(max(int(col_idx), 0), len(COLUMN_NAMES) - 2)  # exclude alarm log col
             self._create_robot_card(r_id, r_name, safe_col)
 
-    # ── Robot Card ────────────────────────────────────────────────────────────
+    # ── Alarm Log Panel ───────────────────────────────────────────────────────
+
+    def _build_alarm_log_panel(self, outer_frame):
+        """Build a scrollable alarm/warning message list inside the Message Alarm log column."""
+        col_bg = '#f8f9fa'
+
+        inner_wrap = tk.Frame(outer_frame, bg=col_bg)
+        inner_wrap.grid(row=1, column=0, sticky='nsew')
+        inner_wrap.rowconfigure(0, weight=1)
+        inner_wrap.columnconfigure(0, weight=1)
+
+        cvs = tk.Canvas(inner_wrap, bg=col_bg, highlightthickness=0)
+        sb  = ttk.Scrollbar(inner_wrap, orient='vertical', command=cvs.yview)
+        msg_frame = tk.Frame(cvs, bg=col_bg)
+        cwin = cvs.create_window((0, 0), window=msg_frame, anchor='nw')
+        cvs.configure(yscrollcommand=sb.set)
+
+        cvs.bind('<Configure>', lambda e, c=cvs, w=cwin: c.itemconfig(w, width=e.width))
+
+        def _update_sb(e=None, c=cvs, s=sb):
+            c.configure(scrollregion=c.bbox('all') or (0, 0, 0, 0))
+            c.update_idletasks()
+            bb = c.bbox('all')
+            if bb and bb[3] > c.winfo_height():
+                s.grid(row=0, column=1, sticky='ns')
+            else:
+                s.grid_remove()
+                c.yview_moveto(0)
+
+        msg_frame.bind('<Configure>', _update_sb)
+        outer_frame.bind('<Enter>', lambda e, c=cvs: setattr(self, '_active_canvas', c))
+        cvs.grid(row=0, column=0, sticky='nsew')
+
+        # Fetch alarm data
+        alarms = self.db.get_alarm_messages()
+
+        if not alarms:
+            tk.Label(msg_frame, text="No alarm / warning",
+                     font=('Tahoma', 12, 'italic'), fg='#adb5bd', bg=col_bg,
+                     wraplength=200, justify=tk.CENTER
+                     ).pack(pady=20, padx=10)
+        else:
+            for robot_name, tab_index, value, limit_val, warn_val, status in alarms:
+                joint_name = f"JT#{tab_index + 1}"
+                if status == 'error':
+                    threshold = limit_val
+                    msg = f"{robot_name} {joint_name} Sucking Voltage Alarm >= {threshold}"
+                    fg     = '#c62828'
+                    row_bg = '#fff4f4'
+                else:
+                    threshold = warn_val
+                    msg = f"{robot_name} {joint_name} Sucking Voltage Warning >= {threshold}"
+                    fg     = '#b45309'
+                    row_bg = '#fefce8'
+
+                row = tk.Frame(msg_frame, bg=row_bg,
+                               highlightbackground=fg, highlightthickness=1)
+                row.pack(fill=tk.X, padx=6, pady=3)
+
+
+                tk.Label(row, text=msg, font=('Tahoma', 9, 'bold'),
+                         fg=fg, bg=row_bg, justify=tk.LEFT, anchor='w'
+                         ).pack(side=tk.LEFT, padx=6, pady=5, fill=tk.X, expand=True)
 
     def _create_robot_card(self, robot_id, robot_name, col_idx):
+        if self._col_inner_frames[col_idx] is None:
+            return  # placeholder column (e.g. Message Alarm log)
         parent   = self._col_inner_frames[col_idx]
-        is_over  = self.db.check_robot_over_limit(robot_id)
+        status   = self.db.check_robot_status(robot_id)
         
-        card_bg  = '#fff4f4' if is_over else '#ffffff'
-        card_bd  = '#ffcdd2' if is_over else '#ced4da'
-        name_fg  = '#d32f2f' if is_over else '#212529'
+        if status == 'error':
+            card_bg = '#fff4f4'
+            card_bd = '#ffcdd2'
+            name_fg = '#d32f2f'
+        elif status == 'warning':
+            card_bg = '#fff9c4'
+            card_bd = '#fff176'
+            name_fg = '#f57f17'
+        else:
+            card_bg = '#ffffff'
+            card_bd = '#ced4da'
+            name_fg = '#212529'
 
         card = tk.Frame(parent, bg=card_bg, highlightbackground=card_bd, highlightthickness=1)
         card.pack(fill=tk.X, padx=5, pady=5)
@@ -433,7 +656,7 @@ class MainApp:
 
             # Update DB
             updates = []
-            for c_idx in range(4):
+            for c_idx in range(len(COLUMN_NAMES)):
                 for r_idx, c in enumerate(self._cards[c_idx]):
                     updates.append((c_idx, r_idx, c['id']))
             self.db.update_robot_order(updates)
@@ -464,6 +687,9 @@ class MainApp:
 
     def _get_col_at(self, x_root, y_root):
         for i, frame in enumerate(self._col_frames):
+            # Skip placeholder columns (e.g. Message Alarm log) – they have no inner frame
+            if self._col_inner_frames[i] is None:
+                continue
             try:
                 fx = frame.winfo_rootx()
                 fy = frame.winfo_rooty()
@@ -501,7 +727,9 @@ class MainApp:
 
         tk.Label(mf, text="Column:", font=('Tahoma', 16, 'bold'), bg='#ffffff', fg='#333333').pack(anchor=tk.W, pady=(0, 5))
         col_var = tk.IntVar(value=0)
-        for i, cname in enumerate(COLUMN_NAMES):
+        # Exclude the last column (Message Alarm log) from robot assignment
+        assignable_cols = COLUMN_NAMES[:-1]
+        for i, cname in enumerate(assignable_cols):
             tk.Radiobutton(mf, text=cname, variable=col_var, value=i,
                            font=('Tahoma', 13), bg='#ffffff', fg='#495057', activebackground='#ffffff', selectcolor='#ffffff'
                            ).pack(anchor=tk.W, padx=5)

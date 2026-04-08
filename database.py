@@ -58,6 +58,11 @@ class Database:
                             limit_value REAL, 
                             UNIQUE(robot_id, tab_index)
                          )''')
+                         
+            try:
+                c.execute("ALTER TABLE limits_v2 ADD COLUMN warning_value REAL")
+            except sqlite3.OperationalError:
+                pass
             
             c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='measurements'")
             if c.fetchone():
@@ -112,19 +117,28 @@ class Database:
         except sqlite3.IntegrityError:
             return False
 
-    def check_robot_over_limit(self, robot_id):
+    def check_robot_status(self, robot_id):
         with sqlite3.connect(self.db_path) as conn:
             c = conn.cursor()
             c.execute('''
-                SELECT m.value, l.limit_value
+                SELECT m.value, l.limit_value, l.warning_value
                 FROM measurements_v2 m
                 JOIN limits_v2 l ON m.robot_id = l.robot_id AND m.tab_index = l.tab_index
                 WHERE m.robot_id = ?
+                  AND m.record_date = (
+                      SELECT MAX(record_date)
+                      FROM measurements_v2 m2
+                      WHERE m2.robot_id = m.robot_id AND m2.tab_index = m.tab_index
+                  )
             ''', (robot_id,))
-            for value, limit_value in c.fetchall():
+            
+            status = 'normal'
+            for value, limit_value, warning_value in c.fetchall():
                 if limit_value is not None and value >= limit_value:
-                    return True
-            return False
+                    return 'error'
+                if warning_value is not None and value >= warning_value:
+                    status = 'warning'
+            return status
 
     def delete_robot(self, robot_id):
         with sqlite3.connect(self.db_path) as conn:
@@ -136,12 +150,16 @@ class Database:
     def get_limits(self, robot_id):
         with sqlite3.connect(self.db_path) as conn:
             c = conn.cursor()
-            c.execute('SELECT tab_index, limit_value FROM limits_v2 WHERE robot_id=?', (robot_id,))
-            return c.fetchall()
+            try:
+                c.execute('SELECT tab_index, limit_value, warning_value FROM limits_v2 WHERE robot_id=?', (robot_id,))
+                return c.fetchall()
+            except sqlite3.OperationalError:
+                c.execute('SELECT tab_index, limit_value, NULL FROM limits_v2 WHERE robot_id=?', (robot_id,))
+                return c.fetchall()
 
-    def set_limit(self, robot_id, tab_index, value):
+    def set_limit(self, robot_id, tab_index, value, warning_value=None):
         with sqlite3.connect(self.db_path) as conn:
-            conn.execute('INSERT OR REPLACE INTO limits_v2 (robot_id, tab_index, limit_value) VALUES (?, ?, ?)', (robot_id, tab_index, value))
+            conn.execute('INSERT OR REPLACE INTO limits_v2 (robot_id, tab_index, limit_value, warning_value) VALUES (?, ?, ?, ?)', (robot_id, tab_index, value, warning_value))
 
     def get_measurements(self, robot_id, tab_index):
         with sqlite3.connect(self.db_path) as conn:
@@ -165,3 +183,29 @@ class Database:
         with sqlite3.connect(self.db_path) as conn:
             conn.execute('DELETE FROM measurements_v2 WHERE robot_id=? AND tab_index=?', (robot_id, tab_index))
             conn.execute('DELETE FROM limits_v2 WHERE robot_id=? AND tab_index=?', (robot_id, tab_index))
+
+    def get_alarm_messages(self):
+        """Return list of (robot_name, tab_index, latest_value, limit_value, warning_value, status)
+        for all joints where the latest value triggers a warning or alarm."""
+        with sqlite3.connect(self.db_path) as conn:
+            c = conn.cursor()
+            c.execute('''
+                SELECT r.name, m.tab_index, m.value, l.limit_value, l.warning_value
+                FROM measurements_v2 m
+                JOIN robots r ON r.id = m.robot_id
+                JOIN limits_v2 l ON l.robot_id = m.robot_id AND l.tab_index = m.tab_index
+                WHERE m.record_date = (
+                    SELECT MAX(m2.record_date)
+                    FROM measurements_v2 m2
+                    WHERE m2.robot_id = m.robot_id AND m2.tab_index = m.tab_index
+                )
+                ORDER BY r.col_index ASC, r.row_index ASC, r.id ASC, m.tab_index ASC
+            ''')
+            results = []
+            for robot_name, tab_index, value, limit_value, warning_value in c.fetchall():
+                if limit_value is not None and value >= limit_value:
+                    results.append((robot_name, tab_index, value, limit_value, warning_value, 'error'))
+                elif warning_value is not None and value >= warning_value:
+                    results.append((robot_name, tab_index, value, limit_value, warning_value, 'warning'))
+            return results
+
