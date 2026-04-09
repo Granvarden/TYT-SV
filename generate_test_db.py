@@ -28,7 +28,8 @@ ROBOT_GROUPS = [
     (6, ['ABR1',  'ABR2']),   # Robot air blow
 ]
 
-NUM_DATA_POINTS = 10   # data points per robot per joint
+# ปรับจำนวนข้อมูลต่อจอยต์เป็น 500 เพื่อให้มีข้อมูลหนาแน่นพอสำหรับช่วงเวลา 20+ ปี
+NUM_DATA_POINTS = 500   
 LIMIT_VALUE    = 22.0
 WARNING_VALUE  = 18.0
 
@@ -81,10 +82,10 @@ for col_idx, robot_names in ROBOT_GROUPS:
         )
         r_id = c.lastrowid
 
-        # Generate NUM_DATA_POINTS evenly spaced dates ending today
+        # กำหนดช่วงเวลาตั้งแต่ 1 มกราคม 2000 ถึง ปัจจุบัน
+        start_date = date(2000, 1, 1)
         end_date   = date.today()
-        start_date = end_date - timedelta(days=NUM_DATA_POINTS * 7)
-        step_days  = (end_date - start_date).days // NUM_DATA_POINTS
+        total_days = (end_date - start_date).days
 
         measurements = []
         limits       = []
@@ -92,12 +93,16 @@ for col_idx, robot_names in ROBOT_GROUPS:
         for tab in range(6):
             limits.append((r_id, tab, LIMIT_VALUE, WARNING_VALUE))
 
-            current_date = start_date
-            for _ in range(NUM_DATA_POINTS):
+            # สุ่มจำนวนวันที่จะบวกเพิ่มจาก start_date ตามจำนวน NUM_DATA_POINTS 
+            # และเรียงลำดับจากเก่าไปใหม่ (sort) เพื่อให้เวลาแสดงผลในกราฟถูกต้อง
+            random_day_offsets = random.sample(range(total_days + 1), NUM_DATA_POINTS)
+            random_day_offsets.sort()
+
+            for day_offset in random_day_offsets:
+                current_date = start_date + timedelta(days=day_offset)
                 val  = round(max(5.0, min(25.0, random.gauss(14, 3))), 2)
                 desc = random.choice(descriptions) if random.random() < 0.15 else ""
                 measurements.append((r_id, tab, current_date.strftime('%Y-%m-%d'), val, desc))
-                current_date += timedelta(days=step_days)
 
         c.executemany(
             'INSERT OR IGNORE INTO measurements_v2 '
@@ -114,7 +119,8 @@ conn.commit()
 conn.close()
 
 total_robots = sum(len(names) for _, names in ROBOT_GROUPS)
-print(f"Created '{db_name}' with {total_robots} robots × 10 data points × 6 joints")
+print(f"Created '{db_name}' with {total_robots} robots × {NUM_DATA_POINTS} data points × 6 joints")
+print(f"Date range: 2000-01-01 to {date.today().strftime('%Y-%m-%d')}")
 print("Column mapping:")
 col_labels = [
     "Primer coat robot", "Top coat #1 Base", "Top coat #1 Clear",

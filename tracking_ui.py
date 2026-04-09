@@ -10,6 +10,7 @@ import matplotlib.dates as mdates
 from matplotlib.lines import Line2D
 from datetime import datetime, date, timedelta
 from tkcalendar import Calendar
+from auth import ask_password
 
 # Set matplotlib font for Thai language support
 plt.rcParams['font.family'] = 'Tahoma'
@@ -64,7 +65,7 @@ class DashboardApp(ttk.Frame):
         self.back_btn = tk.Button(self.header_frame, text="⬅ Back", 
                                   font=('Tahoma', 13, 'bold'), bg='#e0e0e0', fg='#333333',
                                   relief=tk.FLAT, cursor='hand2', padx=12, pady=4,
-                                  command=self.on_back_callback)
+                                  command=self._on_back)
         self.back_btn.pack(side=tk.LEFT, padx=20)
 
         self.header_label = tk.Label(self.header_frame, text=f"{self.robot_name}", font=('Tahoma', 22, 'bold'), fg='#333333', bg='#ffffff')
@@ -123,7 +124,7 @@ class DashboardApp(ttk.Frame):
         
         tk.Label(self.form_frame, text="-- Thresholds --", font=('Tahoma', 16, 'bold'), bg='#ffffff', fg='#333333').pack(anchor=tk.N, pady=(0, 5))
         
-        tk.Label(self.form_frame, text="Limit value (Red):", font=('Tahoma', 12), bg='#ffffff', fg='#495057').pack(anchor=tk.W, padx=10)
+        tk.Label(self.form_frame, text="Alarm value (Red):", font=('Tahoma', 12), bg='#ffffff', fg='#495057').pack(anchor=tk.W, padx=10)
         lim_frame = tk.Frame(self.form_frame, bg='#ffffff')
         lim_frame.pack(fill=tk.X, padx=10, pady=(0, 5))
         self.limit_input = tk.Entry(lim_frame, font=('Tahoma', 14), justify='center', relief=tk.SOLID, bd=1)
@@ -179,6 +180,7 @@ class DashboardApp(ttk.Frame):
             canvas_widget = canvas.get_tk_widget()
             canvas_widget.pack(expand=True, fill=tk.BOTH)
             canvas.mpl_connect('pick_event', self.on_pick)
+            canvas.mpl_connect('motion_notify_event', self.on_hover)
             
             self.figures_list.append(fig)
             self.axes_list.append(ax)
@@ -203,8 +205,59 @@ class DashboardApp(ttk.Frame):
         self.desc_input.delete('1.0', tk.END)
         self.limit_input.delete(0, tk.END)
         self.warning_input.delete(0, tk.END)
+        
+        self.y_input.bind('<Return>', lambda e: self.add_point())
+        self.limit_input.bind('<Return>', lambda e: self.set_limit_value())
+        self.warning_input.bind('<Return>', lambda e: self.set_warning_value())
+        
+        toplevel = self.winfo_toplevel()
+        self._left_bind_id  = toplevel.bind('<Left>',  self._on_left_arrow,  add='+')
+        self._right_bind_id = toplevel.bind('<Right>', self._on_right_arrow, add='+')
+        
         # After the window is fully laid out, force a redraw so the graph fills the correct area
         self.after(1, self._initial_redraw)
+
+    def _on_back(self):
+        """Clean up keyboard bindings before navigating back."""
+        try:
+            toplevel = self.winfo_toplevel()
+            if hasattr(self, '_left_bind_id'):
+                toplevel.unbind('<Left>', self._left_bind_id)
+            if hasattr(self, '_right_bind_id'):
+                toplevel.unbind('<Right>', self._right_bind_id)
+        except Exception:
+            pass
+        self.on_back_callback()
+
+    def _on_left_arrow(self, event):
+        try:
+            if not self.winfo_exists() or not self.winfo_viewable():
+                return
+        except tk.TclError:
+            return
+            
+        if event.widget.winfo_class() in ('Entry', 'Text', 'TCombobox'):
+            return
+            
+        if hasattr(self, 'overview_frame') and self.overview_frame.winfo_exists() and self.overview_frame.winfo_viewable():
+            self.scroll_overview(-1)
+        else:
+            self.scroll_graph(self.current_tab_index, -1)
+
+    def _on_right_arrow(self, event):
+        try:
+            if not self.winfo_exists() or not self.winfo_viewable():
+                return
+        except tk.TclError:
+            return
+            
+        if event.widget.winfo_class() in ('Entry', 'Text', 'TCombobox'):
+            return
+            
+        if hasattr(self, 'overview_frame') and self.overview_frame.winfo_exists() and self.overview_frame.winfo_viewable():
+            self.scroll_overview(1)
+        else:
+            self.scroll_graph(self.current_tab_index, 1)
 
     def scroll_graph(self, tab_index, direction):
         x_data = self.tab_data[tab_index]['x']
@@ -367,7 +420,8 @@ class DashboardApp(ttk.Frame):
                 from datetime import date, timedelta
                 ax.set_xlim(date.today() - timedelta(days=1), date.today() + timedelta(days=1))
             else:
-                ax.plot(x_data, y_data, color='blue', linewidth=1, zorder=1)
+                x_indices = list(range(len(x_data)))
+                ax.plot(x_indices, y_data, color='blue', linewidth=1, zorder=1)
                 
                 colors = []
                 for y_val in y_data:
@@ -380,15 +434,19 @@ class DashboardApp(ttk.Frame):
                     else:
                         colors.append('blue')
                 
-                ax.scatter(x_data, y_data, c=colors, s=20, edgecolors='black', linewidths=0.5, zorder=2)
+                ax.scatter(x_indices, y_data, c=colors, s=20, edgecolors='black', linewidths=0.5, zorder=2)
                 
                 for idx, x_val in enumerate(x_data):
                     if x_val == latest_x:
                         y_val = y_data[idx]
-                        ax.annotate("[Latest]", (mdates.date2num(x_val), y_val), xytext=(0, 6), textcoords="offset points", ha='center', fontsize=8, fontweight='bold', color='purple')
+                        ax.annotate("[Latest]", (idx, y_val), xytext=(0, 10), textcoords="offset points", ha='center', fontsize=8, fontweight='bold', color='purple')
                 
-                ax.set_xticks(x_data)
-                ax.tick_params(axis='x', rotation=45, labelsize=8)
+                ax.set_xticks(x_indices)
+                ax.set_xticklabels([d.strftime('%d/%m/%Y') for d in x_data])
+                ax.tick_params(axis='x', labelsize=8)
+                for label in ax.get_xticklabels():
+                    label.set_rotation(45)
+                    label.set_horizontalalignment('right')
                 ax.tick_params(axis='y', labelsize=8)
             
             if limit_val is not None:
@@ -403,7 +461,6 @@ class DashboardApp(ttk.Frame):
                 title_color = 'orange'
             ax.set_title(f"JT.{i+1}", fontsize=14, color=title_color, fontfamily='Tahoma')
             ax.grid(True, linestyle=':', alpha=0.6)
-            ax.xaxis.set_major_formatter(mdates.DateFormatter('%d/%m'))
             
         self.overview_canvas.draw()
         
@@ -568,6 +625,9 @@ class DashboardApp(ttk.Frame):
         self.update_tab_styles()
 
     def delete_point(self):
+        # ── ตรวจสอบรหัสผ่านก่อน ──
+        if not ask_password(self.winfo_toplevel(), center_fn=self.center_window):
+            return
         try: x_val = datetime.strptime(self.current_date_var.get(), '%d/%m/%Y').date()
         except: return
         current_tab = self.current_tab_index
@@ -611,6 +671,9 @@ class DashboardApp(ttk.Frame):
         except: pass
 
     def clear_graph(self):
+        # ── ตรวจสอบรหัสผ่านก่อน ──
+        if not ask_password(self.winfo_toplevel(), center_fn=self.center_window):
+            return
         current_tab = self.current_tab_index
         dlg = tk.Toplevel(self)
         dlg.withdraw()
@@ -671,9 +734,21 @@ class DashboardApp(ttk.Frame):
         if file_path:
             with open(file_path, 'w', newline='', encoding='utf-8-sig') as f:
                 writer = csv.writer(f)
-                writer.writerow(["Date", "Value", "Description", "Limit", "Warning"])
+                writer.writerow(["Date", "Value", "Description", "Alarm", "Warning"])
                 for i in range(len(x_data)):
                     writer.writerow([x_data[i].strftime('%d/%m/%Y'), y_data[i], desc_data[i], limit_val if i == 0 else "", warn_val if i == 0 else ""])
+
+    def on_hover(self, event):
+        if event.inaxes:
+            ax = event.inaxes
+            for artist in ax.get_children():
+                if hasattr(artist, 'contains') and artist.get_picker():
+                    contains, _ = artist.contains(event)
+                    if contains:
+                        event.canvas.get_tk_widget().config(cursor="hand2")
+                        return
+        if event.canvas:
+            event.canvas.get_tk_widget().config(cursor="")
 
     def on_pick(self, event):
         import time
@@ -703,9 +778,9 @@ class DashboardApp(ttk.Frame):
         min_dist = float('inf')
         best_ind = render_offset + event.ind[0]
         
-        for i in event.ind:
-            global_i = render_offset + i
-            x_data_val = mdates.date2num(self.tab_data[current_tab]['x'][global_i])
+        for local_i in event.ind:
+            global_i = render_offset + local_i
+            x_data_val = local_i
             y_data_val = self.tab_data[current_tab]['y'][global_i]
             x_disp, y_disp = ax.transData.transform((x_data_val, y_data_val))
             dist = (x_disp - event.mouseevent.x)**2 + (y_disp - event.mouseevent.y)**2
@@ -821,8 +896,10 @@ class DashboardApp(ttk.Frame):
             from datetime import date, timedelta
             ax.set_xlim(date.today() - timedelta(days=1), date.today() + timedelta(days=1))
         else:
-            ax.plot(x_data, y_data, marker='o', color='blue', linewidth=2, picker=5)
-            ax.set_xticks(x_data)
+            x_indices = list(range(len(x_data)))
+            ax.plot(x_indices, y_data, marker='o', color='blue', linewidth=2, picker=5)
+            ax.set_xticks(x_indices)
+            ax.set_xticklabels([d.strftime('%d/%m/%Y') for d in x_data])
             
             latest_x = x_data_all[-1] if x_data_all else None
             
@@ -838,12 +915,15 @@ class DashboardApp(ttk.Frame):
                 is_limit = limit_val is not None and y_val >= limit_val
                 is_warn = warn_val is not None and y_val >= warn_val and not is_limit
                 
+                val_offset_y = 15
+                va_align = 'bottom'
+                
                 if is_limit:
-                    ax.annotate(label, (mdates.date2num(x_data[i]), y_val), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=11, fontweight='bold', color='white', backgroundcolor='red')
+                    ax.annotate(label, (i, y_val), xytext=(0, val_offset_y), textcoords="offset points", ha='center', va=va_align, fontsize=11, fontweight='bold', color='white', backgroundcolor='red')
                 elif is_warn:
-                    ax.annotate(label, (mdates.date2num(x_data[i]), y_val), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=11, fontweight='bold', color='black', backgroundcolor='yellow')
+                    ax.annotate(label, (i, y_val), xytext=(0, val_offset_y), textcoords="offset points", ha='center', va=va_align, fontsize=11, fontweight='bold', color='black', backgroundcolor='yellow')
                 else:
-                    ax.annotate(label, (mdates.date2num(x_data[i]), y_val), xytext=(0, 8), textcoords="offset points", ha='center', fontsize=11, fontweight='bold', color='black', backgroundcolor='#e8f5e9')
+                    ax.annotate(label, (i, y_val), xytext=(0, val_offset_y), textcoords="offset points", ha='center', va=va_align, fontsize=11, fontweight='bold', color='black', backgroundcolor='#e8f5e9')
         
         if warn_val is not None:
              ax.axhline(y=warn_val, color='orange', linestyle='--', linewidth=2, alpha=0.9)
@@ -855,15 +935,17 @@ class DashboardApp(ttk.Frame):
         
         custom_lines = [Line2D([0], [0], color='blue', marker='o', label="Measurement data")]
         if limit_val is not None:
-             custom_lines.append(Line2D([0], [0], color='red', linestyle='-', label=f"Limit = {limit_val}" if limit_val else "Limit"))
+             custom_lines.append(Line2D([0], [0], color='red', linestyle='-', label=f"Alarm = {limit_val}" if limit_val else "Alarm"))
         if warn_val is not None:
              custom_lines.append(Line2D([0], [0], color='orange', linestyle='--', label=f"Warning = {warn_val}" if warn_val else "Warning"))
              
         ax.legend(handles=custom_lines, fontsize=10, loc='best')
         
         ax.grid(True, linestyle='--', alpha=0.7)
-        ax.xaxis.set_major_formatter(mdates.DateFormatter('%d/%m/%Y'))
-        for label in ax.get_xticklabels(): label.set_rotation(45)
+        if x_data:
+            for label in ax.get_xticklabels():
+                label.set_rotation(45)
+                label.set_horizontalalignment('right')
         
         self.canvas_list[tab_index].draw()
 

@@ -34,6 +34,8 @@ HDR_FG           = '#495057'
 NUM_COLS         = 4   # columns per row
 NUM_ROWS         = 2   # number of rows
 
+from auth import ask_password
+
 
 class MainApp:
     def __init__(self, root):
@@ -429,14 +431,14 @@ class MainApp:
                 joint_name = f"JT#{tab_index + 1}"
                 if status == 'error':
                     threshold = limit_val
-                    msg = f"{robot_name} {joint_name} Sucking Voltage Alarm >= {threshold}"
-                    fg     = '#c62828'
-                    row_bg = '#fff4f4'
+                    msg = f" {robot_name} {joint_name} Sucking Voltage Alarm >= {threshold}"
+                    fg     = '#b71c1c'
+                    row_bg = '#ffcdd2'
                 else:
                     threshold = warn_val
-                    msg = f"{robot_name} {joint_name} Sucking Voltage Warning >= {threshold}"
-                    fg     = '#b45309'
-                    row_bg = '#fefce8'
+                    msg = f" {robot_name} {joint_name} Sucking Voltage Warning >= {threshold}"
+                    fg     = '#e65100'
+                    row_bg = '#fff9c4'
 
                 row = tk.Frame(msg_frame, bg=row_bg,
                                highlightbackground=fg, highlightthickness=1)
@@ -804,6 +806,10 @@ class MainApp:
     # ── Delete Robot ──────────────────────────────────────────────────────────
 
     def confirm_delete_robot(self, robot_id, robot_name):
+        # ── ตรวจสอบรหัสผ่านก่อน ──
+        if not ask_password(self.root, center_fn=self.center_window):
+            return
+
         dlg = tk.Toplevel(self.root)
         dlg.withdraw()
         dlg.title("Confirm Delete Robot")
